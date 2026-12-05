@@ -1,4 +1,4 @@
- Buat Video (Tahap 1 - Uji MP4)
+name: Buat Video (Tahap 1 - Uji MP4)
 # ANDARIS TV Tahap 1: naskah -> suara (Edge TTS, cadangan espeak-ng) -> subtitle -> MP4 9:16.
 # Tanpa API key, tanpa layanan berbayar, TIDAK ada publikasi ke YouTube/TikTok.
 # Release dibuat hanya jika SEMUA pemeriksaan di laporan.json lulus.
