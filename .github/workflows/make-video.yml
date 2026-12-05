@@ -1,410 +1,395 @@
-
-name: ANDARIS TV - Mesin Video Tahap 1
+# ANDARIS TV - Tahap 1: uji produksi MP4 (naskah, suara, visual, subtitle, MP4 9:16)
+# Tanpa API key, tanpa layanan berbayar, TIDAK ada upload ke YouTube/TikTok.
+name: "Buat Video Tahap 1 - Uji MP4"
 
 on:
   workflow_dispatch:
     inputs:
       judul:
-        description: "Judul video"
-        required: true
+        description: "Judul video (maks 80 karakter)"
         default: "Kenapa Langit Berwarna Biru?"
-        type: string
-
-      naskah:
-        description: "Naskah video (kosongkan untuk naskah otomatis)"
         required: false
-        default: ""
         type: string
-
+      naskah:
+        description: "Naskah Indonesia (kosong = naskah contoh)"
+        required: false
+        type: string
       mesin:
-        description: "Mesin pembuat suara"
-        required: true
-        default: "auto"
+        description: "Mesin suara"
         type: choice
-        options:
-          - auto
-          - edge
-          - espeak
-
+        options: [auto, edge, espeak]
+        default: auto
       suara:
-        description: "Pilihan suara Bahasa Indonesia"
-        required: true
-        default: "id-ID-ArdiNeural"
+        description: "Suara Edge TTS"
         type: choice
-        options:
-          - id-ID-ArdiNeural
-          - id-ID-GadisNeural
+        options: [id-ID-ArdiNeural, id-ID-GadisNeural]
+        default: id-ID-ArdiNeural
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Produksi Video ANDARIS TV
+    name: "Bangun dan verifikasi video"
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - name: Mengambil kode repository
-        uses: actions/checkout@v4
-
-      - name: Memasang FFmpeg dan font
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng
-
-      - name: Menyiapkan Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: Memasang library
+      - name: "Pasang dependensi"
         run: |
-          python -m pip install --upgrade pip
-          pip install pillow edge-tts
-
-      - name: Membuat video
+          set -e
+          NEED=""
+          command -v ffmpeg  > /dev/null || NEED="$NEED ffmpeg"
+          command -v ffprobe > /dev/null || NEED="$NEED ffmpeg"
+          command -v espeak-ng > /dev/null || NEED="$NEED espeak-ng"
+          [ -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ] || NEED="$NEED fonts-dejavu-core"
+          if [ -n "$NEED" ]; then
+            sudo apt-get update -y -o Acquire::Retries=3
+            sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 $NEED
+          fi
+          pip install --retries 3 pillow
+          pip install --retries 3 edge-tts || echo "edge-tts gagal dipasang; fallback espeak-ng akan dipakai"
+          ffmpeg -version | head -1
+          espeak-ng --version | head -1
+      - name: "Buat dan verifikasi video"
+        timeout-minutes: 10
         env:
           JUDUL: ${{ inputs.judul }}
           NASKAH: ${{ inputs.naskah }}
           MESIN: ${{ inputs.mesin }}
           SUARA: ${{ inputs.suara }}
         run: |
-          mkdir -p output
-
-          cat > make_video.py <<'PY'
-          import os
-          import re
-          import json
-          import textwrap
-          import subprocess
-          import sys
+          python3 - <<'PYEOF'
+          import asyncio, json, os, re, shutil, subprocess, sys, time
+          from datetime import datetime, timezone
           from pathlib import Path
           from PIL import Image, ImageDraw, ImageFont
 
-          OUT = Path("output")
-          OUT.mkdir(exist_ok=True)
+          W, H, FPS = 720, 1280, 30
+          BATAS_SEGMEN = 100
+          SAMPLE = ("Pernah bertanya kenapa langit berwarna biru? Cahaya matahari sebenarnya terdiri dari banyak warna. "
+                    "Saat masuk ke atmosfer bumi, cahaya bertabrakan dengan molekul udara. "
+                    "Cahaya biru memiliki gelombang yang lebih pendek, sehingga lebih mudah tersebar ke segala arah. "
+                    "Itulah sebabnya, ke mana pun kita melihat, langit tampak biru. Lalu kenapa senja berwarna oranye? "
+                    "Saat matahari rendah, cahayanya menempuh jarak yang lebih jauh. "
+                    "Sebagian besar cahaya biru sudah tersebar ke arah lain, dan yang tersisa adalah warna merah dan oranye. "
+                    "Jadi, warna langit berubah tergantung seberapa jauh cahaya menempuh perjalanan. "
+                    "Ikuti ANDARIS TV untuk fakta menarik lainnya!")
 
-          judul = os.getenv("JUDUL", "Video ANDARIS TV").strip()
-          naskah = os.getenv("NASKAH", "").strip()
-          mesin = os.getenv("MESIN", "auto").strip()
-          suara = os.getenv("SUARA", "id-ID-ArdiNeural").strip()
 
-          if not judul:
-              judul = "Video ANDARIS TV"
+          def bersih(t, maks):
+              t = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", " ", t or "")
+              return re.sub(r"\s+", " ", t).strip()[:maks]
 
-          if not naskah:
-              naskah = (
-                  f"Pernahkah kamu bertanya, {judul}? "
-                  "Ternyata ada penjelasan menarik di balik hal tersebut. "
-                  "Banyak orang belum mengetahui fakta ini. "
-                  "Dengan memahami prosesnya, kita bisa melihat sesuatu "
-                  "dari sudut pandang yang berbeda. "
-                  "Itulah fakta menarik yang perlu kamu ketahui hari ini. "
-                  "Jangan lupa ikuti ANDARIS TV untuk informasi menarik lainnya."
-              )
 
-          def run(cmd):
-              print("Menjalankan:", " ".join(map(str, cmd)))
-              subprocess.run(cmd, check=True)
+          JUDUL = bersih(os.environ.get("JUDUL"), 80) or "Kenapa Langit Berwarna Biru?"
+          NASKAH = bersih(os.environ.get("NASKAH"), 2500) or SAMPLE
+          VOICE = os.environ.get("SUARA", "").strip()
+          if VOICE not in ("id-ID-ArdiNeural", "id-ID-GadisNeural"):
+              VOICE = "id-ID-ArdiNeural"
+          MESIN = os.environ.get("MESIN", "").strip()
+          if MESIN not in ("auto", "edge", "espeak"):
+              MESIN = "auto"
 
-          def split_text(text, limit=90):
-              sentences = re.split(r'(?<=[.!?])\s+', text.strip())
-              result = []
-              current = ""
+          OUT, TMP = Path("out"), Path("tmp")
+          for d in (OUT, TMP):
+              shutil.rmtree(d, ignore_errors=True)
+              d.mkdir()
+          (OUT / "judul.txt").write_text(JUDUL, encoding="utf-8")
+          rep = {"lulus_verifikasi": False, "mesin_diminta": MESIN, "dibuat_pada": datetime.now(timezone.utc).isoformat()}
 
-              for sentence in sentences:
-                  sentence = sentence.strip()
-                  if not sentence:
-                      continue
 
-                  while len(sentence) > limit:
-                      part = sentence[:limit]
-                      cut = part.rfind(" ")
-                      if cut > 20:
-                          part = sentence[:cut]
-                      result.append(part.strip())
-                      sentence = sentence[len(part):].strip()
+          def sh(cmd, inp=None):
+              r = subprocess.run(cmd, capture_output=True, text=True, input=inp)
+              if r.returncode:
+                  raise RuntimeError(f"{cmd[0]} gagal: {r.stderr[-600:]}")
+              return r.stdout
 
-                  if current and len(current) + len(sentence) > limit:
-                      result.append(current.strip())
-                      current = sentence
+
+          def tulis_laporan():
+              (OUT / "laporan.json").write_text(json.dumps(rep, indent=2, ensure_ascii=False), encoding="utf-8")
+              print(json.dumps(rep, indent=2, ensure_ascii=False))
+              ringkas = os.environ.get("GITHUB_STEP_SUMMARY")
+              if ringkas:
+                  with open(ringkas, "a", encoding="utf-8") as f:
+                      f.write("### Hasil verifikasi Tahap 1\n")
+                      for k, x in rep.items():
+                          if k != "pemeriksaan":
+                              f.write(f"- **{k}**: {x}\n")
+                      for k, x in rep.get("pemeriksaan", {}).items():
+                          f.write(f"- {'LULUS' if x else 'GAGAL'}: {k}\n")
+
+
+          def pecah(t):
+              hasil = []
+              for s in re.split(r"(?<=[.!?])\s+", t):
+                  s = s.strip()
+                  while len(s) > BATAS_SEGMEN:
+                      k = s.rfind(", ", 0, BATAS_SEGMEN)
+                      if k < 25:
+                          k = s.rfind(" ", 0, BATAS_SEGMEN)
+                      if k < 1:
+                          k = BATAS_SEGMEN
+                      hasil.append(s[:k + 1].strip().rstrip(","))
+                      s = s[k + 1:].strip()
+                  if s:
+                      hasil.append(s)
+              return hasil
+
+
+          def tts_edge(kal):
+              import edge_tts
+              hasil = []
+              for i, s in enumerate(kal):
+                  p = TMP / f"raw{i:02d}.mp3"
+                  galat = None
+                  for percobaan in range(3):
+                      try:
+                          asyncio.run(asyncio.wait_for(edge_tts.Communicate(s, VOICE).save(str(p)), 60))
+                          if p.exists() and p.stat().st_size > 1500:
+                              break
+                          raise RuntimeError("audio kosong")
+                      except Exception as e:
+                          galat = e
+                          time.sleep(2 * (percobaan + 1))
                   else:
-                      current = (current + " " + sentence).strip()
+                      raise RuntimeError(f"edge-tts gagal pada segmen {i + 1}: {galat!r}")
+                  hasil.append(p)
+              return hasil
 
-              if current:
-                  result.append(current.strip())
 
-              return result or [text[:limit]]
+          def tts_espeak(kal):
+              if not shutil.which("espeak-ng"):
+                  raise RuntimeError("espeak-ng tidak terpasang")
+              hasil = []
+              for i, s in enumerate(kal):
+                  p = TMP / f"raw{i:02d}.wav"
+                  sh(["espeak-ng", "-v", "id", "-s", "140", "-w", str(p), "--stdin"], inp=s)
+                  hasil.append(p)
+              return hasil
 
-          def timestamp(seconds):
-              ms = int(round(seconds * 1000))
-              h = ms // 3600000
-              ms %= 3600000
-              m = ms // 60000
-              ms %= 60000
-              s = ms // 1000
-              ms %= 1000
-              return f"{h:02}:{m:02}:{s:02},{ms:03}"
 
-          def make_voice():
-              mp3 = OUT / "narasi.mp3"
-              wav = OUT / "narasi.wav"
+          def norm(i, raw):
+              w = TMP / f"s{i:02d}.wav"
+              sh(["ffmpeg", "-y", "-i", str(raw), "-ar", "44100", "-ac", "1", "-af", "apad=pad_dur=0.25", str(w)])
+              return w
 
-              if mesin in ("auto", "edge"):
-                  try:
-                      run([
-                          sys.executable, "-m", "edge_tts",
-                          "--voice", suara,
-                          "--text", naskah,
-                          "--write-media", str(mp3)
-                      ])
-                      run([
-                          "ffmpeg", "-y", "-i", str(mp3),
-                          "-ac", "2", "-ar", "44100",
-                          str(wav)
-                      ])
-                      return wav, "edge"
-                  except Exception as e:
-                      print("Edge TTS gagal:", e)
-                      if mesin == "edge":
-                          raise RuntimeError(
-                              "Edge TTS gagal. Coba mesin auto."
-                          )
 
-              # Fallback suara offline
-              run([
-                  "espeak-ng",
-                  "-v", "id",
-                  "-s", "145",
-                  "-w", str(wav),
-                  naskah
-              ])
+          def durasi(p):
+              return float(sh(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(p)]).strip())
 
-              return wav, "espeak"
 
-          print("Memulai produksi ANDARIS TV...")
-          print("Judul:", judul)
+          def fnt(sz):
+              for p in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+                  if Path(p).exists():
+                      return ImageFont.truetype(p, sz)
+              return ImageFont.load_default()
 
-          segments = split_text(naskah)
-          audio, mesin_aktif = make_voice()
 
-          probe = subprocess.check_output([
-              "ffprobe", "-v", "error",
-              "-show_entries", "format=duration",
-              "-of", "default=noprint_wrappers=1:nokey=1",
-              str(audio)
-          ], text=True)
-
-          duration = float(probe.strip())
-
-          if duration <= 0:
-              raise RuntimeError("Durasi audio tidak valid.")
-
-          print("Durasi audio:", duration)
-          print("Jumlah slide:", len(segments))
-
-          font_bold = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-          font_regular = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-
-          title_font = ImageFont.truetype(font_bold, 38)
-          body_font = ImageFont.truetype(font_bold, 43)
-          small_font = ImageFont.truetype(font_regular, 22)
-
-          def wrap_pixels(draw, text, font, max_width):
-              words = text.split()
-              lines = []
-              current = ""
-
-              for word in words:
-                  test = (current + " " + word).strip()
-                  width = draw.textbbox((0, 0), test, font=font)[2]
-
-                  if width <= max_width:
-                      current = test
+          def wrap(d, text, f, maxw):
+              baris, cur = [], ""
+              for w in text.split():
+                  t = (cur + " " + w).strip()
+                  if d.textlength(t, font=f) <= maxw:
+                      cur = t
                   else:
-                      if current:
-                          lines.append(current)
-                      current = word
+                      baris.append(cur)
+                      cur = w
+              if cur:
+                  baris.append(cur)
+              return baris
 
-              if current:
-                  lines.append(current)
 
-              return lines
+          def dekor(d, i):
+              for k in range(3):
+                  cx = (140 + 210 * k + 67 * i) % (W + 200) - 100
+                  cy = 430 + 60 * ((i + k) % 3)
+                  r = 60 + 24 * ((i * 2 + k) % 4)
+                  d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(255, 122, 26), width=3)
+                  d.ellipse([cx - r + 14, cy - r + 14, cx + r - 14, cy + r - 14], fill=(18, 34, 72))
 
-          slide_paths = []
 
-          for i, segment in enumerate(segments):
-              img = Image.new("RGB", (720, 1280), (12, 22, 43))
-              draw = ImageDraw.Draw(img)
-
-              # Dekorasi visual
-              draw.rounded_rectangle(
-                  (35, 45, 685, 1235),
-                  radius=35,
-                  fill=(20, 37, 65),
-                  outline=(40, 190, 200),
-                  width=3
-              )
-
-              draw.rounded_rectangle(
-                  (65, 90, 655, 105),
-                  radius=7,
-                  fill=(40, 190, 200)
-              )
-
-              draw.text(
-                  (75, 155),
-                  "ANDARIS TV",
-                  font=title_font,
-                  fill=(65, 220, 220)
-              )
-
-              draw.text(
-                  (75, 235),
-                  f"FAKTA MENARIK  |  {i + 1:02}",
-                  font=small_font,
-                  fill=(180, 200, 220)
-              )
-
-              lines = wrap_pixels(draw, segment, body_font, 530)
-              line_height = 65
-              total_height = len(lines) * line_height
-              y = (1280 - total_height) // 2
-
-              for line in lines:
-                  bbox = draw.textbbox((0, 0), line, font=body_font)
-                  width = bbox[2] - bbox[0]
-                  x = (720 - width) // 2
-                  draw.text(
-                      (x, y),
-                      line,
-                      font=body_font,
-                      fill=(255, 255, 255)
-                  )
-                  y += line_height
-
-              draw.text(
-                  (75, 1125),
-                  "INFORMASI • EDUKASI • HIBURAN",
-                  font=small_font,
-                  fill=(65, 220, 220)
-              )
-
-              draw.text(
-                  (75, 1170),
-                  "Ikuti ANDARIS TV",
-                  font=small_font,
-                  fill=(200, 210, 225)
-              )
-
-              path = OUT / f"slide_{i:03}.png"
+          def slide(i, n, text, frac, path):
+              img = Image.new("RGB", (W, H))
+              d = ImageDraw.Draw(img)
+              for y in range(H):
+                  d.line([(0, y), (W, y)], fill=(10 + y * 8 // H, 16 + y * 30 // H, 32 + y * 55 // H))
+              dekor(d, i)
+              d.rectangle([40, 60, 290, 110], fill=(255, 122, 26))
+              d.text((165, 85), "ANDARIS TV", font=fnt(28), fill=(10, 16, 32), anchor="mm")
+              ft = fnt(36)
+              for k, l in enumerate(wrap(d, JUDUL, ft, W - 80)[:3]):
+                  d.text((40, 150 + k * 48), l, font=ft, fill=(255, 255, 255))
+              for sz in (56, 48, 42, 36):
+                  f = fnt(sz)
+                  L = wrap(d, text, f, W - 140)
+                  if len(L) * (sz + 16) <= 560:
+                      break
+              bh = len(L) * (sz + 16)
+              y0 = (H - bh) // 2 + 80
+              d.rounded_rectangle([30, y0 - 30, W - 30, y0 + bh + 20], radius=24, fill=(10, 16, 32), outline=(255, 122, 26), width=4)
+              for k, l in enumerate(L):
+                  d.text((W // 2, y0 + k * (sz + 16)), l, font=f, fill=(255, 255, 255), anchor="ma", stroke_width=2, stroke_fill=(0, 0, 0))
+              d.rectangle([40, H - 100, W - 40, H - 90], fill=(40, 55, 100))
+              d.rectangle([40, H - 100, 40 + int((W - 80) * frac), H - 90], fill=(255, 122, 26))
+              d.text((W // 2, H - 70), f"{i + 1}/{n}", font=fnt(24), fill=(159, 176, 211), anchor="mm")
               img.save(path)
-              slide_paths.append(path)
 
-          # Membagi durasi video berdasarkan panjang teks
-          weights = [max(1, len(x)) for x in segments]
-          total_weight = sum(weights)
-          durations = [
-              duration * weight / total_weight
-              for weight in weights
-          ]
 
-          # Membuat daftar gambar untuk FFmpeg
-          concat_file = OUT / "slides.txt"
+          def tc(x):
+              ms = int(round(x * 1000))
+              return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
 
-          with open(concat_file, "w", encoding="utf-8") as f:
-              for path, seconds in zip(slide_paths, durations):
-                  f.write(f"file '{path.resolve()}'\n")
-                  f.write(f"duration {seconds:.6f}\n")
 
-              f.write(f"file '{slide_paths[-1].resolve()}'\n")
+          def pecahan(x):
+              a, _, b = str(x).partition("/")
+              try:
+                  return float(a) / float(b or 1)
+              except Exception:
+                  return 0.0
 
-          # Membuat subtitle SRT
-          subtitle_file = OUT / "subtitle.srt"
-          current_time = 0.0
 
-          with open(subtitle_file, "w", encoding="utf-8") as f:
-              for i, (segment, seconds) in enumerate(
-                  zip(segments, durations), start=1
-              ):
-                  start = current_time
-                  end = min(duration, current_time + seconds)
+          def volume(p):
+              r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(p), "-vn", "-af", "volumedetect", "-f", "null", "-"],
+                                 capture_output=True, text=True)
+              m = re.search(r"mean_volume:\s*(-?[\d.]+) dB", r.stderr)
+              return float(m.group(1)) if m else None
 
-                  f.write(f"{i}\n")
-                  f.write(
-                      f"{timestamp(start)} --> {timestamp(end)}\n"
-                  )
-                  f.write(segment + "\n\n")
 
-                  current_time = end
+          try:
+              kal = pecah(NASKAH)
+              n = len(kal)
+              if n < 1 or n > 40:
+                  raise RuntimeError(f"jumlah segmen naskah {n} di luar batas 1-40")
 
-          # Merender MP4 vertikal
-          video = OUT / "andaris_tv.mp4"
+              # ---- suara: Edge TTS dulu; jika gagal di segmen mana pun, ulangi SEMUA dengan espeak-ng (satu suara konsisten) ----
+              mesin, raws = None, None
+              rep["fallback_dipakai"] = False
+              rep["alasan_fallback"] = ""
+              if MESIN in ("auto", "edge"):
+                  try:
+                      raws, mesin = tts_edge(kal), "edge-tts"
+                  except Exception as e:
+                      rep["alasan_fallback"] = repr(e)[:400]
+                      print("Edge TTS gagal:", rep["alasan_fallback"])
+                      if MESIN == "edge":
+                          raise RuntimeError("Mesin 'edge' dipilih tetapi gagal: " + rep["alasan_fallback"])
+              if raws is None:
+                  raws, mesin = tts_espeak(kal), "espeak-ng"
+                  rep["fallback_dipakai"] = MESIN == "auto"
+              rep["mesin_tts"] = mesin
+              rep["suara"] = VOICE if mesin == "edge-tts" else "espeak-ng (id)"
 
-          run([
-              "ffmpeg", "-y",
-              "-f", "concat",
-              "-safe", "0",
-              "-i", str(concat_file),
-              "-i", str(audio),
-              "-t", str(duration),
-              "-vf",
-              "subtitles=output/subtitle.srt:"
-              "force_style='FontName=DejaVu Sans,"
-              "FontSize=18,PrimaryColour=&H00FFFFFF,"
-              "OutlineColour=&H00000000,BorderStyle=1,"
-              "Outline=2,Shadow=1,Alignment=2,MarginV=150'",
-              "-r", "30",
-              "-c:v", "libx264",
-              "-preset", "ultrafast",
-              "-pix_fmt", "yuv420p",
-              "-c:a", "aac",
-              "-b:a", "128k",
-              "-shortest",
-              str(video)
-          ])
+              wavs = [norm(i, r) for i, r in enumerate(raws)]
+              durs = [durasi(w) for w in wavs]
+              total = sum(durs)
 
-          # Memeriksa hasil video
-          if not video.exists() or video.stat().st_size == 0:
-              raise RuntimeError("File MP4 gagal dibuat.")
+              t, srt, daftar = 0.0, [], []
+              for i, (s, dd) in enumerate(zip(kal, durs)):
+                  slide(i, n, s, (t + dd / 2) / total, TMP / f"slide{i:02d}.png")
+                  srt.append(f"{i + 1}\n{tc(t)} --> {tc(t + dd)}\n{s}\n")
+                  daftar.append(f"file 'slide{i:02d}.png'\nduration {dd:.3f}\n")
+                  t += dd
+              daftar.append(f"file 'slide{n - 1:02d}.png'\n")
+              (TMP / "slides.txt").write_text("".join(daftar))
+              (TMP / "audio.txt").write_text("".join(f"file '{w.name}'\n" for w in wavs))
+              sh(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(TMP / "audio.txt"), "-c", "copy", str(TMP / "narasi.wav")])
+              mp4 = OUT / "video.mp4"
+              sh(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(TMP / "slides.txt"), "-i", str(TMP / "narasi.wav"),
+                  "-vf", f"fps={FPS},format=yuv420p", "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                  "-profile:v", "high", "-level", "4.0", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "1",
+                  "-movflags", "+faststart", "-t", f"{total:.3f}", str(mp4)])
+              (OUT / "subtitle.srt").write_text("\n".join(srt), encoding="utf-8")
+              (OUT / "naskah.txt").write_text("\n".join(kal), encoding="utf-8")
 
-          report = {
-              "status": "berhasil",
-              "judul": judul,
-              "mesin_suara": mesin_aktif,
-              "jenis_suara": suara if mesin_aktif == "edge" else "espeak",
-              "durasi_detik": round(duration, 2),
-              "jumlah_slide": len(segments),
-              "resolusi": "720x1280",
-              "fps": 30,
-              "format": "MP4"
-          }
+              # ---- verifikasi otomatis: SEMUA kriteria harus lulus ----
+              info = json.loads(sh(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(mp4)]))
+              v = next((s for s in info["streams"] if s["codec_type"] == "video"), {})
+              a = next((s for s in info["streams"] if s["codec_type"] == "audio"), {})
+              fd, vd, ad = float(info["format"]["duration"]), float(v.get("duration", 0)), float(a.get("duration", 0))
+              size, vol = mp4.stat().st_size, volume(mp4)
+              dek = subprocess.run(["ffmpeg", "-v", "error", "-i", str(mp4), "-f", "null", "-"], capture_output=True, text=True)
+              biner = mp4.read_bytes()
+              i_moov, i_mdat = biner.find(b"moov"), biner.find(b"mdat")
+              cek = {
+                  "resolusi_720x1280": v.get("width") == W and v.get("height") == H,
+                  "fps_30": abs(pecahan(v.get("avg_frame_rate")) - FPS) < 0.1 and abs(pecahan(v.get("r_frame_rate")) - FPS) < 0.1,
+                  "video_h264": v.get("codec_name") == "h264",
+                  "pix_fmt_yuv420p": v.get("pix_fmt") == "yuv420p",
+                  "audio_aac": a.get("codec_name") == "aac",
+                  "durasi_30_sampai_60_detik": 30 <= fd <= 60,
+                  "audio_tidak_terpotong": ad >= total - 0.3,
+                  "audio_video_sinkron": abs(vd - ad) <= 0.3,
+                  "suara_terdengar_jelas": vol is not None and vol > -45,
+                  "subtitle_srt_lengkap": srt and srt[-1].count("\n") >= 3 and len(srt) == n,
+                  "ukuran_wajar": 100_000 < size < 50_000_000,
+                  "dekode_penuh_tanpa_galat": dek.returncode == 0 and not dek.stderr.strip(),
+                  "faststart_moov_di_awal": 0 < i_moov < i_mdat,
+              }
+              rep.update({
+                  "resolusi": f"{v.get('width')}x{v.get('height')}", "fps": round(pecahan(v.get("avg_frame_rate")), 2),
+                  "codec_video": v.get("codec_name"), "codec_audio": a.get("codec_name"),
+                  "durasi_detik": round(fd, 2), "durasi_audio_detik": round(ad, 2), "durasi_video_detik": round(vd, 2),
+                  "volume_rata_rata_db": vol, "ukuran_kb": round(size / 1024), "jumlah_segmen": n, "pemeriksaan": cek,
+                  "catatan": "Suara espeak-ng bersifat robotik (cadangan)." if mesin == "espeak-ng" else "",
+              })
+              rep["lulus_verifikasi"] = all(cek.values())
+              if not rep["lulus_verifikasi"]:
+                  rep["alasan_gagal"] = [k for k, x in cek.items() if not x]
+          except SystemExit:
+              raise
+          except Exception as e:
+              rep["galat"] = repr(e)[:600]
+              rep["lulus_verifikasi"] = False
 
-          with open(
-              OUT / "laporan.json", "w", encoding="utf-8"
-          ) as f:
-              json.dump(report, f, indent=2, ensure_ascii=False)
-
-          print(json.dumps(report, indent=2, ensure_ascii=False))
-          print("PRODUKSI VIDEO BERHASIL")
-          PY
-
-          python make_video.py
-
-      - name: Memeriksa hasil produksi
-        run: |
-          test -s output/andaris_tv.mp4
-          ffprobe -v error \
-            -show_entries stream=codec_name,width,height \
-            -of default=noprint_wrappers=1 \
-            output/andaris_tv.mp4
-
-      - name: Mengunggah hasil video
-        if: always()
+          tulis_laporan()
+          if not rep["lulus_verifikasi"]:
+              sys.exit("VERIFIKASI GAGAL - video tidak diterbitkan")
+          PYEOF
+      - name: "Simpan hasil ke Artifacts"
         uses: actions/upload-artifact@v4
         with:
-          name: ANDARIS-TV-VIDEO
-          path: output/
+          name: video-${{ github.run_number }}-${{ github.run_attempt }}
+          path: out/
+          retention-days: 30
+          if-no-files-found: error
+      - name: "Simpan laporan jika gagal"
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: laporan-gagal-${{ github.run_number }}-${{ github.run_attempt }}
+          path: out/laporan.json
           if-no-files-found: ignore
-          retention-days: 7
+
+  release:
+    name: "Terbitkan ke Releases setelah lulus verifikasi"
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: video-${{ github.run_number }}-${{ github.run_attempt }}
+          path: out
+      - name: "Gerbang verifikasi lalu buat Release"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          python3 -c "import json,sys; sys.exit(0 if json.load(open('out/laporan.json')).get('lulus_verifikasi') is True else 1)"
+          test -s out/video.mp4
+          TITLE="Video #${RUN_NUMBER} - $(head -c 120 out/judul.txt)"
+          gh release create "video-${RUN_NUMBER}-${RUN_ATTEMPT}" \
+            out/video.mp4 out/subtitle.srt out/laporan.json out/naskah.txt \
+            --target "$GITHUB_SHA" \
+            --title "$TITLE" \
+            --notes "Dibuat otomatis (Tahap 1, uji MP4). Menunggu persetujuan CEO. Belum dipublikasikan ke platform mana pun."
