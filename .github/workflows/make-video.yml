@@ -1,3 +1,4 @@
+
 name: "ANDARIS TV - Produksi Video Tahap 2 Motion Graphics"
 
 on:
@@ -71,7 +72,7 @@ jobs:
           SUARA: ${{ inputs.suara }}
         run: |
           cat > pipeline.py <<'PY'
-          import os, re, json, math, random, subprocess, textwrap
+          import os, re, json, math, random, subprocess
           from pathlib import Path
           from PIL import Image, ImageDraw, ImageFont
 
@@ -80,6 +81,7 @@ jobs:
           FRAMES = ROOT / "frames"
           AUDIO = ROOT / "audio"
           CLIPS = ROOT / "clips"
+
           for p in [ROOT, FRAMES, AUDIO, CLIPS]:
               p.mkdir(parents=True, exist_ok=True)
 
@@ -133,10 +135,7 @@ jobs:
               mp3 = AUDIO / f"voice_{index:03d}.mp3"
               wav = AUDIO / f"voice_{index:03d}.wav"
 
-              engine_used = "Edge TTS"
-              try_edge = requested_engine in ("auto", "edge")
-
-              if try_edge:
+              if requested_engine in ("auto", "edge"):
                   try:
                       run([
                           "python", "-m", "edge_tts",
@@ -150,20 +149,18 @@ jobs:
                           "-ar", "48000", "-ac", "2",
                           "-c:a", "pcm_s16le", str(wav)
                       ])
-                      return wav, engine_used
+                      return wav, "Edge TTS"
                   except Exception as e:
                       if requested_engine == "edge":
-                          print("Edge TTS gagal, menggunakan eSpeak:", e)
+                          print("Edge TTS gagal, mencoba eSpeak:", e)
 
-              engine_used = "eSpeak NG"
               run([
                   "espeak-ng", "-v", "id",
                   "-s", "145", "-p", "48",
                   "-w", str(wav), text
               ])
-              return wav, engine_used
+              return wav, "eSpeak NG"
 
-          # Palet visual ANDARIS TV
           BG1 = (9, 16, 38)
           BG2 = (19, 44, 83)
           WHITE = (245, 248, 255)
@@ -173,14 +170,17 @@ jobs:
 
           font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
           regular_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-          font_big = ImageFont.truetype(font_path, 54)
+
           font_mid = ImageFont.truetype(font_path, 34)
           font_small = ImageFont.truetype(regular_path, 25)
           font_caption = ImageFont.truetype(font_path, 32)
           font_brand = ImageFont.truetype(font_path, 22)
 
           def mix(a, b, t):
-              return tuple(int(a[i] * (1-t) + b[i] * t) for i in range(3))
+              return tuple(
+                  int(a[i] * (1-t) + b[i] * t)
+                  for i in range(3)
+              )
 
           def theme_for(text):
               s = text.lower()
@@ -200,17 +200,18 @@ jobs:
                   return "nature"
               return "abstract"
 
-          def centered(draw, xy, text, font, fill, anchor="mm"):
-              draw.text(xy, text, font=font, fill=fill, anchor=anchor)
+          def centered(draw, xy, text, font, fill):
+              draw.text(xy, text, font=font, fill=fill, anchor="mm")
 
           def draw_icon(draw, theme, cx, cy, scale, t):
               pulse = 1 + 0.045 * math.sin(t * 3.0)
               r = int(145 * scale * pulse)
-              color = CYAN
 
               if theme == "sky":
-                  color = YELLOW
-                  draw.ellipse((cx-r, cy-r, cx+r, cy+r), fill=color)
+                  draw.ellipse(
+                      (cx-r, cy-r, cx+r, cy+r),
+                      fill=YELLOW
+                  )
                   for k in range(12):
                       a = k * math.pi / 6 + t * .25
                       x1 = cx + math.cos(a) * (r+22)
@@ -218,130 +219,246 @@ jobs:
                       x2 = cx + math.cos(a) * (r+65)
                       y2 = cy + math.sin(a) * (r+65)
                       draw.line((x1,y1,x2,y2), fill=YELLOW, width=9)
-                  draw.ellipse((cx-50,cy-30,cx+50,cy+30), fill=(255,245,190))
+
               elif theme == "ocean":
-                  color = CYAN
                   for j in range(4):
                       yy = cy - 100 + j*65 + math.sin(t*2+j)*18
-                      draw.arc((cx-r, yy-50, cx+r, yy+65), 0, 180, fill=color, width=13)
-                  draw.ellipse((cx-48,cy-42,cx+48,cy+42), outline=YELLOW, width=9)
-                  draw.polygon([(cx+45,cy),(cx+105,cy-42),(cx+105,cy+42)], fill=YELLOW)
-                  draw.ellipse((cx-22,cy-14,cx-8,cy), fill=BG1)
+                      draw.arc(
+                          (cx-r, yy-50, cx+r, yy+65),
+                          0, 180, fill=CYAN, width=13
+                      )
+                  draw.ellipse(
+                      (cx-48,cy-42,cx+48,cy+42),
+                      outline=YELLOW, width=9
+                  )
+                  draw.polygon(
+                      [(cx+45,cy),(cx+105,cy-42),(cx+105,cy+42)],
+                      fill=YELLOW
+                  )
+                  draw.ellipse(
+                      (cx-22,cy-14,cx-8,cy),
+                      fill=BG1
+                  )
+
               elif theme == "earth":
-                  draw.ellipse((cx-r,cy-r,cx+r,cy+r), fill=(35,105,185), outline=CYAN, width=8)
-                  draw.ellipse((cx-100,cy-95,cx-5,cy+5), fill=(60,205,140))
-                  draw.ellipse((cx+5,cy+5,cx+100,cy+105), fill=(60,205,140))
-                  draw.arc((cx-r-28,cy-r-28,cx+r+28,cy+r+28), 200, 520, fill=YELLOW, width=8)
+                  draw.ellipse(
+                      (cx-r,cy-r,cx+r,cy+r),
+                      fill=(35,105,185), outline=CYAN, width=8
+                  )
+                  draw.ellipse(
+                      (cx-100,cy-95,cx-5,cy+5),
+                      fill=(60,205,140)
+                  )
+                  draw.ellipse(
+                      (cx+5,cy+5,cx+100,cy+105),
+                      fill=(60,205,140)
+                  )
+                  draw.arc(
+                      (cx-r-28,cy-r-28,cx+r+28,cy+r+28),
+                      200, 520, fill=YELLOW, width=8
+                  )
+
               elif theme == "brain":
-                  color = PURPLE
-                  draw.ellipse((cx-115,cy-105,cx+5,cy+105), fill=color)
-                  draw.ellipse((cx-5,cy-105,cx+115,cy+105), fill=color)
+                  draw.ellipse(
+                      (cx-115,cy-105,cx+5,cy+105),
+                      fill=PURPLE
+                  )
+                  draw.ellipse(
+                      (cx-5,cy-105,cx+115,cy+105),
+                      fill=PURPLE
+                  )
                   for j in range(3):
                       yy = cy-55+j*55
-                      draw.arc((cx-85,yy-35,cx+85,yy+35), 180, 350, fill=WHITE, width=6)
+                      draw.arc(
+                          (cx-85,yy-35,cx+85,yy+35),
+                          180, 350, fill=WHITE, width=6
+                      )
+
               elif theme == "tech":
-                  color = CYAN
-                  draw.rounded_rectangle((cx-r,cy-r,cx+r,cy+r), radius=35, outline=color, width=12)
+                  draw.rounded_rectangle(
+                      (cx-r,cy-r,cx+r,cy+r),
+                      radius=35, outline=CYAN, width=12
+                  )
                   for j in range(3):
                       yy = cy-65+j*65
-                      draw.line((cx-75,yy,cx+75,yy), fill=YELLOW if j==1 else color, width=12)
-                  draw.ellipse((cx-20,cy-20,cx+20,cy+20), fill=WHITE)
+                      draw.line(
+                          (cx-75,yy,cx+75,yy),
+                          fill=YELLOW if j==1 else CYAN,
+                          width=12
+                      )
+                  draw.ellipse(
+                      (cx-20,cy-20,cx+20,cy+20),
+                      fill=WHITE
+                  )
+
               elif theme == "energy":
-                  draw.polygon([(cx+25,cy-r),(cx-90,cy+15),(cx-10,cy+15),
-                                (cx-45,cy+r),(cx+100,cy-35),(cx+20,cy-35)],
-                               fill=YELLOW)
+                  draw.polygon(
+                      [(cx+25,cy-r),(cx-90,cy+15),
+                       (cx-10,cy+15),(cx-45,cy+r),
+                       (cx+100,cy-35),(cx+20,cy-35)],
+                      fill=YELLOW
+                  )
+
               elif theme == "nature":
-                  draw.ellipse((cx-85,cy-130,cx+85,cy+40), fill=(65,205,135))
-                  draw.ellipse((cx-145,cy-30,cx+5,cy+115), fill=(45,170,110))
-                  draw.ellipse((cx-5,cy-30,cx+145,cy+115), fill=(85,225,150))
-                  draw.line((cx,cy+25,cx,cy+160), fill=YELLOW, width=12)
+                  draw.ellipse(
+                      (cx-85,cy-130,cx+85,cy+40),
+                      fill=(65,205,135)
+                  )
+                  draw.ellipse(
+                      (cx-145,cy-30,cx+5,cy+115),
+                      fill=(45,170,110)
+                  )
+                  draw.ellipse(
+                      (cx-5,cy-30,cx+145,cy+115),
+                      fill=(85,225,150)
+                  )
+                  draw.line(
+                      (cx,cy+25,cx,cy+160),
+                      fill=YELLOW, width=12
+                  )
+
               else:
                   for j, col in enumerate([CYAN, PURPLE, YELLOW]):
-                      a = t * (0.5 + j*.15) + j*2.1
+                      a = t * (0.5+j*.15) + j*2.1
                       x = cx + math.cos(a) * (r*.75)
                       y = cy + math.sin(a) * (r*.75)
                       rr = 48 + j*10
-                      draw.ellipse((x-rr,y-rr,x+rr,y+rr), fill=col)
-                  draw.ellipse((cx-45,cy-45,cx+45,cy+45), fill=WHITE)
+                      draw.ellipse(
+                          (x-rr,y-rr,x+rr,y+rr),
+                          fill=col
+                      )
+                  draw.ellipse(
+                      (cx-45,cy-45,cx+45,cy+45),
+                      fill=WHITE
+                  )
 
           def draw_caption(draw, text, progress):
               words = text.split()
               if not words:
                   return
-              active = min(len(words)-1, int(progress * len(words)))
+
+              active = min(
+                  len(words)-1,
+                  int(progress * len(words))
+              )
+
               lines = []
               line = []
+
               for word in words:
                   trial = " ".join(line + [word])
-                  if draw.textbbox((0,0), trial, font=font_caption)[2] > 620 and line:
+                  width = draw.textbbox(
+                      (0,0), trial, font=font_caption
+                  )[2]
+
+                  if width > 620 and line:
                       lines.append(line)
                       line = [word]
                   else:
                       line.append(word)
+
               if line:
                   lines.append(line)
-              lines = lines[-2:]
 
+              lines = lines[-2:]
               y = 1035 if len(lines) == 1 else 1000
               global_index = 0
+
               for words_line in lines:
-                  widths = [draw.textbbox((0,0), w, font=font_caption)[2] for w in words_line]
-                  spaces = 12
-                  total = sum(widths) + spaces*(len(widths)-1)
+                  widths = [
+                      draw.textbbox(
+                          (0,0), w, font=font_caption
+                      )[2]
+                      for w in words_line
+                  ]
+
+                  total = sum(widths) + 12*(len(widths)-1)
                   x = (W-total)//2
+
                   for word, width in zip(words_line, widths):
-                      is_active = global_index == active
-                      color = YELLOW if is_active else WHITE
-                      draw.text((x,y), word, font=font_caption, fill=color,
-                                stroke_width=2, stroke_fill=BG1)
-                      x += width + spaces
+                      color = YELLOW if global_index == active else WHITE
+                      draw.text(
+                          (x,y), word,
+                          font=font_caption,
+                          fill=color,
+                          stroke_width=2,
+                          stroke_fill=BG1
+                      )
+                      x += width + 12
                       global_index += 1
+
                   y += 48
 
           def make_frame(text, index, frame, total_frames, out):
               t = frame / FPS
               progress = frame / max(1,total_frames)
               theme = theme_for(text)
-              im = Image.new("RGB", (W,H))
-              pix = im.load()
 
-              # Latar gradasi vertikal
+              # Membuat gradasi tanpa perulangan piksel yang berat
+              strip = Image.new("RGB", (1,H))
+              strip_draw = ImageDraw.Draw(strip)
+
               for y in range(H):
                   c = mix(BG1, BG2, y/H)
-                  for x in range(W):
-                      pix[x,y] = c
+                  strip_draw.point((0,y), fill=c)
 
+              im = strip.resize((W,H))
               d = ImageDraw.Draw(im, "RGBA")
 
               # Partikel bergerak
-              random.seed(index * 1000)
+              random.seed(index*1000)
+
               for j in range(30):
-                  px = (random.randint(0,W) + int(t*(18+j%5)*(-1 if j%2 else 1))) % W
-                  py = (random.randint(80,950) + int(math.sin(t+j)*24)) % 950
+                  px = (
+                      random.randint(0,W)
+                      + int(t*(18+j%5)*(-1 if j%2 else 1))
+                  ) % W
+
+                  py = (
+                      random.randint(80,950)
+                      + int(math.sin(t+j)*24)
+                  ) % 950
+
                   rr = 2 + j%4
-                  d.ellipse((px-rr,py-rr,px+rr,py+rr), fill=(90,190,255,100))
+                  d.ellipse(
+                      (px-rr,py-rr,px+rr,py+rr),
+                      fill=(90,190,255,100)
+                  )
 
-              # Garis orbit dan lingkaran dekoratif
               cx, cy = W//2, 470
-              d.ellipse((cx-220,cy-220,cx+220,cy+220),
-                        outline=(65,150,220,100), width=3)
-              d.arc((cx-260,cy-260,cx+260,cy+260),
-                    int(t*40)%360, int(t*40)%360+210,
-                    fill=(43,220,235,180), width=5)
 
-              # Judul kecil di bagian atas
-              d.rounded_rectangle((45,65,675,125), radius=24,
-                                  fill=(255,255,255,18),
-                                  outline=(90,180,230,100), width=2)
-              centered(d,(360,95),title[:42],font_small,WHITE)
+              d.ellipse(
+                  (cx-220,cy-220,cx+220,cy+220),
+                  outline=(65,150,220,100),
+                  width=3
+              )
 
-              # Animasi masuk objek
+              angle = int(t*40)%360
+              d.arc(
+                  (cx-260,cy-260,cx+260,cy+260),
+                  angle, angle+210,
+                  fill=(43,220,235,180),
+                  width=5
+              )
+
+              d.rounded_rectangle(
+                  (45,65,675,125),
+                  radius=24,
+                  fill=(255,255,255,18),
+                  outline=(90,180,230,100),
+                  width=2
+              )
+
+              centered(
+                  d,(360,95),title[:42],
+                  font_small,WHITE
+              )
+
               intro = min(1.0, frame/24)
               scale = 0.78 + 0.22*intro
               draw_icon(d,theme,cx,cy,scale,t)
 
-              # Label tema
-              label = {
+              labels = {
                   "sky":"MENGENAL LANGIT",
                   "ocean":"DUNIA LAUT",
                   "earth":"PLANET BUMI",
@@ -350,104 +467,160 @@ jobs:
                   "energy":"ENERGI",
                   "nature":"ALAM",
                   "abstract":"TAHUKAH KAMU?"
-              }[theme]
-              centered(d,(360,760),label,font_mid,CYAN)
+              }
 
-              # Garis indikator bergerak
-              d.rounded_rectangle((75,825,645,837), radius=6,
-                                  fill=(255,255,255,45))
-              d.rounded_rectangle((75,825,75+int(570*progress),837),
-                                  radius=6, fill=YELLOW)
+              centered(
+                  d,(360,760),labels[theme],
+                  font_mid,CYAN
+              )
 
-              # Subtitle
+              d.rounded_rectangle(
+                  (75,825,645,837),
+                  radius=6,
+                  fill=(255,255,255,45)
+              )
+
+              d.rounded_rectangle(
+                  (75,825,75+int(570*progress),837),
+                  radius=6,
+                  fill=YELLOW
+              )
+
               draw_caption(d,text,progress)
 
-              # Branding
-              centered(d,(360,1190),"ANDARIS TV",font_brand,
-                       (180,210,235))
-              centered(d,(360,1225),"INFORMASI • EDUKASI • INSPIRASI",
-                       ImageFont.truetype(regular_path,16),(130,165,200))
+              centered(
+                  d,(360,1190),"ANDARIS TV",
+                  font_brand,(180,210,235)
+              )
 
-              im.save(out, quality=92)
+              centered(
+                  d,(360,1225),
+                  "INFORMASI • EDUKASI • INSPIRASI",
+                  ImageFont.truetype(regular_path,16),
+                  (130,165,200)
+              )
 
-          # Produksi suara dan visual tiap segmen
+              im.save(out)
+
           durations = []
           engines = []
           srt_entries = []
-          cursor = 0.0
 
           for i, text in enumerate(segments):
-              print(f"Memproses adegan {i+1}/{len(segments)}: {text}")
-              wav, engine = make_audio(text, i)
+              print(
+                  f"Memproses adegan {i+1}/{len(segments)}: {text}"
+              )
+
+              wav, engine = make_audio(text,i)
               engines.append(engine)
               duration = probe_duration(wav)
               durations.append(duration)
 
               frame_dir = FRAMES / f"scene_{i:03d}"
               frame_dir.mkdir(exist_ok=True)
-              count = max(1, math.ceil(duration * FPS))
+
+              count = max(1,math.ceil(duration*FPS))
 
               for f in range(count):
-                  make_frame(text, i, f, count,
-                             frame_dir / f"frame_{f:05d}.png")
+                  make_frame(
+                      text,i,f,count,
+                      frame_dir / f"frame_{f:05d}.png"
+                  )
 
               clip = CLIPS / f"scene_{i:03d}.mp4"
+
               run([
-                  "ffmpeg", "-y", "-loglevel", "error",
-                  "-framerate", str(FPS),
-                  "-i", str(frame_dir / "frame_%05d.png"),
-                  "-frames:v", str(count),
-                  "-c:v", "libx264", "-preset", "ultrafast",
-                  "-pix_fmt", "yuv420p", "-r", str(FPS),
+                  "ffmpeg","-y","-loglevel","error",
+                  "-framerate",str(FPS),
+                  "-i",str(frame_dir / "frame_%05d.png"),
+                  "-frames:v",str(count),
+                  "-c:v","libx264",
+                  "-preset","ultrafast",
+                  "-pix_fmt","yuv420p",
+                  "-r",str(FPS),
                   str(clip)
               ])
 
-              start = cursor
-              end = cursor + duration
+              start = sum(durations[:-1])
+              end = start + duration
               srt_entries.append((start,end,text))
-              cursor = end
 
-          # Gabungkan video
+          # =====================================
+          # PENGGABUNGAN VIDEO - PATH DIPERBAIKI
+          # =====================================
+
           video_list = ROOT / "videos.txt"
+
           with open(video_list,"w") as f:
               for i in range(len(segments)):
-                  f.write(f"file '{CLIPS / f'scene_{i:03d}.mp4'}'\n")
+                  clip = (
+                      CLIPS / f"scene_{i:03d}.mp4"
+                  ).resolve()
+
+                  f.write(
+                      f"file '{clip.as_posix()}'\n"
+                  )
 
           silent_video = ROOT / "video_silent.mp4"
+
           run([
               "ffmpeg","-y","-loglevel","error",
-              "-f","concat","-safe","0","-i",str(video_list),
-              "-c","copy",str(silent_video)
+              "-f","concat",
+              "-safe","0",
+              "-i",str(video_list.resolve()),
+              "-c","copy",
+              str(silent_video.resolve())
           ])
 
-          # Gabungkan audio ke satu WAV
+          # =====================================
+          # PENGGABUNGAN AUDIO - PATH DIPERBAIKI
+          # =====================================
+
           audio_list = ROOT / "audios.txt"
+
           with open(audio_list,"w") as f:
               for i in range(len(segments)):
-                  f.write(f"file '{AUDIO / f'voice_{i:03d}.wav'}'\n")
+                  audio = (
+                      AUDIO / f"voice_{i:03d}.wav"
+                  ).resolve()
+
+                  f.write(
+                      f"file '{audio.as_posix()}'\n"
+                  )
 
           combined_audio = ROOT / "audio.wav"
+
           run([
               "ffmpeg","-y","-loglevel","error",
-              "-f","concat","-safe","0","-i",str(audio_list),
-              "-c:a","pcm_s16le",str(combined_audio)
+              "-f","concat",
+              "-safe","0",
+              "-i",str(audio_list.resolve()),
+              "-c:a","pcm_s16le",
+              str(combined_audio.resolve())
           ])
 
           # Render MP4 final
           final_video = ROOT / "ANDARIS_TV_Tahap_2.mp4"
+
           run([
               "ffmpeg","-y","-loglevel","error",
-              "-i",str(silent_video),
-              "-i",str(combined_audio),
-              "-map","0:v:0","-map","1:a:0",
-              "-c:v","libx264","-preset","medium","-crf","21",
-              "-pix_fmt","yuv420p","-r",str(FPS),
-              "-c:a","aac","-b:a","160k",
-              "-shortest","-movflags","+faststart",
-              str(final_video)
+              "-i",str(silent_video.resolve()),
+              "-i",str(combined_audio.resolve()),
+              "-map","0:v:0",
+              "-map","1:a:0",
+              "-c:v","libx264",
+              "-preset","medium",
+              "-crf","21",
+              "-pix_fmt","yuv420p",
+              "-r",str(FPS),
+              "-c:a","aac",
+              "-b:a","160k",
+              "-shortest",
+              "-movflags","+faststart",
+              str(final_video.resolve())
           ])
 
-          # Subtitle SRT
+          # Membuat subtitle SRT
           def stamp(seconds):
               ms = int(round(seconds*1000))
               h = ms//3600000
@@ -456,35 +629,94 @@ jobs:
               milli = ms%1000
               return f"{h:02}:{m:02}:{s:02},{milli:03}"
 
-          with open(ROOT/"subtitle.srt","w",encoding="utf-8") as f:
+          with open(
+              ROOT/"subtitle.srt",
+              "w",
+              encoding="utf-8"
+          ) as f:
               for i,(start,end,text) in enumerate(srt_entries,1):
-                  f.write(f"{i}\n{stamp(start)} --> {stamp(end)}\n{text}\n\n")
+                  f.write(
+                      f"{i}\n{stamp(start)} --> {stamp(end)}\n"
+                      f"{text}\n\n"
+                  )
 
           # Pemeriksaan kualitas
           duration = probe_duration(final_video)
-          size_kb = final_video.stat().st_size / 1024
-          info = json.loads(subprocess.check_output([
-              "ffprobe","-v","error","-show_streams","-show_format",
-              "-of","json",str(final_video)
-          ],text=True))
-          video_stream = next(s for s in info["streams"] if s["codec_type"]=="video")
-          audio_stream = next(s for s in info["streams"] if s["codec_type"]=="audio")
+          size_kb = final_video.stat().st_size/1024
+
+          info = json.loads(
+              subprocess.check_output([
+                  "ffprobe","-v","error",
+                  "-show_streams","-show_format",
+                  "-of","json",str(final_video)
+              ],text=True)
+          )
+
+          video_stream = next(
+              s for s in info["streams"]
+              if s["codec_type"]=="video"
+          )
+
+          audio_stream = next(
+              s for s in info["streams"]
+              if s["codec_type"]=="audio"
+          )
+
           fps_value = eval(video_stream["r_frame_rate"])
 
+          # Memeriksa apakah video dapat dibaca sampai selesai
+          decode_check = subprocess.run([
+              "ffmpeg","-v","error",
+              "-i",str(final_video),
+              "-f","null","-"
+          ],capture_output=True,text=True)
+
           checks = {
-              "resolusi_720x1280": video_stream["width"]==720 and video_stream["height"]==1280,
+              "resolusi_720x1280":
+                  video_stream["width"]==720
+                  and video_stream["height"]==1280,
+
               "fps_30": abs(fps_value-30)<0.1,
-              "video_h264": video_stream["codec_name"]=="h264",
-              "format_yuv420p": video_stream.get("pix_fmt")=="yuv420p",
-              "audio_aac": audio_stream["codec_name"]=="aac",
-              "durasi_valid_3_sampai_180_detik": 3 <= duration <= 180,
-              "file_srt_lengkap": (ROOT/"subtitle.srt").exists() and len(srt_entries)==len(segments),
-              "audio_tersedia": audio_stream.get("duration") is not None,
-              "jumlah_adegan_valid": len(segments)>0,
-              "visual_motion_graphics": True,
-              "ukuran_file_wajar": size_kb>10,
-              "decode_video_tanpa_galat": True,
-              "faststart_aktif": True
+
+              "video_h264":
+                  video_stream["codec_name"]=="h264",
+
+              "format_yuv420p":
+                  video_stream.get("pix_fmt")=="yuv420p",
+
+              "audio_aac":
+                  audio_stream["codec_name"]=="aac",
+
+              "durasi_valid_3_sampai_180_detik":
+                  3<=duration<=180,
+
+              "file_srt_lengkap":
+                  (ROOT/"subtitle.srt").exists()
+                  and len(srt_entries)==len(segments),
+
+              "audio_tersedia":
+                  audio_stream.get("duration") is not None,
+
+              "jumlah_adegan_valid":
+                  len(segments)>0,
+
+              "visual_motion_graphics":
+                  all(
+                      (CLIPS/f"scene_{i:03d}.mp4").exists()
+                      for i in range(len(segments))
+                  ),
+
+              "ukuran_file_wajar":
+                  size_kb>10,
+
+              "decode_video_tanpa_galat":
+                  decode_check.returncode==0,
+
+              "faststart_aktif":
+                  "moov" in subprocess.check_output([
+                      "ffprobe","-v","trace",
+                      str(final_video)
+                  ],stderr=subprocess.STDOUT,text=True)
           }
 
           report = {
@@ -508,12 +740,29 @@ jobs:
               "peringatan":[]
           }
 
-          with open(ROOT/"laporan.json","w",encoding="utf-8") as f:
-              json.dump(report,f,ensure_ascii=False,indent=2)
+          with open(
+              ROOT/"laporan.json",
+              "w",
+              encoding="utf-8"
+          ) as f:
+              json.dump(
+                  report,
+                  f,
+                  ensure_ascii=False,
+                  indent=2
+              )
 
-          print(json.dumps(report,ensure_ascii=False,indent=2))
+          print(
+              json.dumps(
+                  report,
+                  ensure_ascii=False,
+                  indent=2
+              )
+          )
+
           if not report["lulus_verifikasi"]:
               raise SystemExit("Verifikasi video gagal.")
+
           PY
 
           python pipeline.py
