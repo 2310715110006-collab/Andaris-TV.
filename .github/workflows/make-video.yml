@@ -1,3 +1,4 @@
+
 name: "ANDARIS TV - Produksi Video Tahap 1"
 
 run-name: "Produksi MP4 - ${{ github.actor }}"
@@ -53,7 +54,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: "Pasang FFmpeg, font, dan mesin suara cadangan"
+      - name: "Pasang FFmpeg, font, dan mesin suara"
         shell: bash
         run: |
           set -euo pipefail
@@ -66,12 +67,8 @@ jobs:
           python -m pip install pillow edge-tts
           ffmpeg -version | head -n 1
           espeak-ng --version | head -n 1
-          ffmpeg -filters 2>&1 | grep -E ' subtitles ' || {
-            echo "FFmpeg tidak memiliki filter subtitles/libass."
-            exit 1
-          }
 
-      - name: "Buat video, subtitle, dan laporan"
+      - name: "Produksi video dan verifikasi"
         shell: bash
         timeout-minutes: 15
         env:
@@ -86,7 +83,6 @@ jobs:
           python - <<'PYEOF' 2>&1 | tee logs/produksi.log
           import asyncio
           import json
-          import math
           import os
           import re
           import shutil
@@ -101,6 +97,7 @@ jobs:
           W, H, FPS = 720, 1280, 30
           MAX_SEGMEN = 40
           MAX_NASKAH = 2500
+
           SAMPLE = (
               "Eh, tahu nggak sih kenapa langit itu biru? "
               "Padahal cahaya matahari sebenarnya berwarna putih. "
@@ -138,8 +135,7 @@ jobs:
                   " ",
                   teks or ""
               )
-              teks = re.sub(r"\s+", " ", teks).strip()
-              return teks[:batas]
+              return re.sub(r"\s+", " ", teks).strip()[:batas]
 
           JUDUL = bersihkan(
               os.environ.get("JUDUL", ""),
@@ -170,11 +166,13 @@ jobs:
                   capture_output=True,
                   text=True
               )
+
               if hasil.returncode != 0:
                   pesan = (hasil.stderr or hasil.stdout or "")[-1200:]
                   raise RuntimeError(
                       f"Perintah gagal ({perintah[0]}): {pesan}"
                   )
+
               return hasil.stdout.strip()
 
           def tulis_laporan():
@@ -184,6 +182,7 @@ jobs:
               )
 
               summary = os.environ.get("GITHUB_STEP_SUMMARY")
+
               if summary:
                   with open(summary, "a", encoding="utf-8") as f:
                       f.write("# ANDARIS TV - Laporan Produksi\n\n")
@@ -196,15 +195,20 @@ jobs:
                           )
                           + "\n\n"
                       )
+
                       f.write("## Informasi produksi\n\n")
+
                       for k, v in report.items():
                           if k not in ("pemeriksaan", "peringatan"):
                               f.write(f"- **{k}:** {v}\n")
+
                       f.write("\n## Pemeriksaan otomatis\n\n")
+
                       for k, v in report.get("pemeriksaan", {}).items():
                           f.write(
                               f"- {'LULUS' if v else 'GAGAL'}: {k}\n"
                           )
+
                       for item in report.get("peringatan", []):
                           f.write(f"\n> Peringatan: {item}\n")
 
@@ -212,17 +216,20 @@ jobs:
               kalimat = re.split(r"(?<=[.!?])\s+", teks)
               hasil = []
 
-              for kalimat_item in kalimat:
-                  kalimat_item = kalimat_item.strip()
-                  while len(kalimat_item) > 85:
-                      potong = kalimat_item.rfind(" ", 0, 85)
+              for item in kalimat:
+                  item = item.strip()
+
+                  while len(item) > 85:
+                      potong = item.rfind(" ", 0, 85)
+
                       if potong < 25:
                           potong = 85
-                      hasil.append(kalimat_item[:potong].strip())
-                      kalimat_item = kalimat_item[potong:].strip()
 
-                  if kalimat_item:
-                      hasil.append(kalimat_item)
+                      hasil.append(item[:potong].strip())
+                      item = item[potong:].strip()
+
+                  if item:
+                      hasil.append(item)
 
               return hasil
 
@@ -232,6 +239,7 @@ jobs:
               menit = (ms // 60000) % 60
               detik_bulat = (ms // 1000) % 60
               milidetik = ms % 1000
+
               return (
                   f"{jam:02d}:{menit:02d}:"
                   f"{detik_bulat:02d},{milidetik:03d}"
@@ -245,6 +253,7 @@ jobs:
                   "-of", "default=noprint_wrappers=1:nokey=1",
                   str(path)
               ])
+
               return float(nilai)
 
           def suara_edge(segmen):
@@ -289,9 +298,6 @@ jobs:
               return hasil
 
           def suara_espeak(segmen):
-              if not shutil.which("espeak-ng"):
-                  raise RuntimeError("eSpeak NG tidak tersedia.")
-
               hasil = []
 
               for i, kalimat in enumerate(segmen):
@@ -364,7 +370,81 @@ jobs:
 
               return baris
 
-          def buat_slide(index, jumlah, fraksi, path):
+          def gambar_subtitle(draw, teks):
+              """
+              Subtitle digambar langsung ke gambar slide.
+              Tidak menggunakan filter subtitle FFmpeg.
+              """
+
+              ukuran_font = 31
+              jenis_font = font(ukuran_font)
+              baris = bungkus_teks(
+                  draw,
+                  teks,
+                  jenis_font,
+                  570
+              )
+
+              # Maksimal tiga baris agar tetap terbaca.
+              while len(baris) > 3 and ukuran_font > 23:
+                  ukuran_font -= 2
+                  jenis_font = font(ukuran_font)
+                  baris = bungkus_teks(
+                      draw,
+                      teks,
+                      jenis_font,
+                      570
+                  )
+
+              if len(baris) > 3:
+                  raise RuntimeError(
+                      "Subtitle terlalu panjang untuk satu segmen."
+                  )
+
+              tinggi_baris = ukuran_font + 15
+              tinggi_teks = len(baris) * tinggi_baris
+              padding_x = 25
+              padding_y = 22
+
+              lebar_box = 620
+              tinggi_box = tinggi_teks + padding_y * 2
+
+              x1 = (W - lebar_box) // 2
+              x2 = x1 + lebar_box
+
+              y1 = 925
+              y2 = y1 + tinggi_box
+
+              if y2 > 1155:
+                  raise RuntimeError(
+                      "Area subtitle melewati batas bawah video."
+                  )
+
+              # Kotak gelap agar subtitle terbaca.
+              draw.rounded_rectangle(
+                  (x1, y1, x2, y2),
+                  radius=22,
+                  fill=(5, 12, 28),
+                  outline=(255, 126, 35),
+                  width=3
+              )
+
+              posisi_y = y1 + padding_y
+
+              for baris_teks in baris:
+                  draw.text(
+                      (W // 2, posisi_y),
+                      baris_teks,
+                      font=jenis_font,
+                      fill=(255, 255, 255),
+                      anchor="mt",
+                      stroke_width=1,
+                      stroke_fill=(0, 0, 0)
+                  )
+
+                  posisi_y += tinggi_baris
+
+          def buat_slide(index, jumlah, fraksi, teks_subtitle, path):
               gambar = Image.new("RGB", (W, H))
               draw = ImageDraw.Draw(gambar)
 
@@ -374,14 +454,21 @@ jobs:
               for y in range(H):
                   rasio = y / H
                   warna = tuple(
-                      int(atas[i] * (1 - rasio) + bawah[i] * rasio)
+                      int(
+                          atas[i] * (1 - rasio)
+                          + bawah[i] * rasio
+                      )
                       for i in range(3)
                   )
+
                   draw.line((0, y, W, y), fill=warna)
 
-              # Ornamen geometris khas ANDARIS TV.
+              # Ornamen geometris ANDARIS TV.
               for k in range(4):
-                  cx = (100 + k * 205 + index * 37) % (W + 180) - 90
+                  cx = (
+                      100 + k * 205 + index * 37
+                  ) % (W + 180) - 90
+
                   cy = 410 + (k % 2) * 140
                   radius = 55 + ((index + k) % 3) * 24
 
@@ -424,6 +511,7 @@ jobs:
 
               # Judul video.
               judul_font = font(34)
+
               baris_judul = bungkus_teks(
                   draw,
                   JUDUL,
@@ -439,7 +527,7 @@ jobs:
                       fill=(255, 255, 255)
                   )
 
-              # Elemen visual tengah; area subtitle sengaja dikosongkan.
+              # Visual tengah.
               draw.rounded_rectangle(
                   (65, 600, W - 65, 790),
                   radius=28,
@@ -464,6 +552,9 @@ jobs:
                   anchor="mm"
               )
 
+              # Subtitle permanen di dalam gambar.
+              gambar_subtitle(draw, teks_subtitle)
+
               # Progress bar.
               draw.rounded_rectangle(
                   (42, 1180, W - 42, 1192),
@@ -471,7 +562,9 @@ jobs:
                   fill=(54, 70, 106)
               )
 
-              panjang = int((W - 84) * max(0, min(1, fraksi)))
+              panjang = int(
+                  (W - 84) * max(0, min(1, fraksi))
+              )
 
               if panjang > 0:
                   draw.rounded_rectangle(
@@ -488,7 +581,7 @@ jobs:
                   anchor="mm"
               )
 
-              gambar.save(path, quality=95)
+              gambar.save(path, format="PNG")
 
           def volume_audio(path):
               hasil = subprocess.run(
@@ -525,7 +618,7 @@ jobs:
 
               with Image.open(frame) as gambar:
                   area = gambar.convert("RGB").crop(
-                      (35, 1000, W - 35, 1165)
+                      (45, 920, W - 45, 1155)
                   )
 
                   jumlah = sum(
@@ -539,15 +632,14 @@ jobs:
           try:
               if len(NASKAH.split()) < 5:
                   raise RuntimeError(
-                      "Naskah terlalu pendek. Gunakan minimal 5 kata."
+                      "Naskah terlalu pendek. Minimal 5 kata."
                   )
 
               segmen = pecah_naskah(NASKAH)
 
               if not segmen or len(segmen) > MAX_SEGMEN:
                   raise RuntimeError(
-                      f"Jumlah segmen tidak valid: {len(segmen)}. "
-                      f"Batas maksimal {MAX_SEGMEN}."
+                      f"Jumlah segmen tidak valid: {len(segmen)}."
                   )
 
               report["judul"] = JUDUL
@@ -555,7 +647,7 @@ jobs:
               report["jumlah_segmen"] = len(segmen)
               report["mesin_diminta"] = MESIN
 
-              # Produksi suara.
+              # Produksi narasi.
               audio_asli = None
               mesin_terpakai = None
               alasan_fallback = ""
@@ -570,14 +662,9 @@ jobs:
 
                       if MESIN == "edge":
                           raise RuntimeError(
-                              "Edge TTS dipilih secara manual tetapi gagal: "
+                              "Edge TTS dipilih manual tetapi gagal: "
                               + alasan_fallback
                           )
-
-                      print(
-                          "Edge TTS gagal. Beralih ke eSpeak NG:",
-                          alasan_fallback
-                      )
 
               if audio_asli is None:
                   audio_asli = suara_espeak(segmen)
@@ -585,7 +672,8 @@ jobs:
 
               report["mesin_tts"] = mesin_terpakai
               report["suara"] = (
-                  SUARA if mesin_terpakai == "Edge TTS"
+                  SUARA
+                  if mesin_terpakai == "Edge TTS"
                   else "Bahasa Indonesia - eSpeak NG"
               )
               report["alasan_fallback"] = alasan_fallback
@@ -607,11 +695,12 @@ jobs:
                       f"Durasi narasi tidak valid: {total:.2f} detik."
                   )
 
-              # Buat SRT sebelum proses rendering MP4.
+              # Buat subtitle SRT.
               waktu_mulai = 0.0
               isi_srt = []
               daftar_slide = []
               daftar_audio = []
+              waktu_titik_tengah = []
 
               for i, (kalimat, durasi) in enumerate(
                   zip(segmen, durasi_segmen)
@@ -625,12 +714,19 @@ jobs:
                       f"{kalimat}\n"
                   )
 
-                  fraksi = (waktu_mulai + durasi / 2) / total
+                  waktu_titik_tengah.append(
+                      waktu_mulai + durasi / 2
+                  )
+
+                  fraksi = (
+                      waktu_mulai + durasi / 2
+                  ) / total
 
                   buat_slide(
                       i,
                       len(segmen),
                       fraksi,
+                      kalimat,
                       TMP / f"slide_{i:02d}.png"
                   )
 
@@ -659,11 +755,6 @@ jobs:
                   encoding="utf-8"
               )
 
-              (TMP / "subtitle.srt").write_text(
-                  "\n".join(isi_srt),
-                  encoding="utf-8"
-              )
-
               (OUT / "subtitle.srt").write_text(
                   "\n".join(isi_srt),
                   encoding="utf-8"
@@ -674,7 +765,7 @@ jobs:
                   encoding="utf-8"
               )
 
-              # Gabungkan seluruh audio menjadi satu narasi.
+              # Gabungkan audio.
               jalankan([
                   "ffmpeg", "-y",
                   "-f", "concat",
@@ -686,39 +777,7 @@ jobs:
                   str(TMP / "narasi.wav")
               ])
 
-              # Pastikan filter subtitle tersedia.
-              daftar_filter = jalankan([
-                  "ffmpeg", "-filters"
-              ])
-
-              if not re.search(r"\bsubtitles\b", daftar_filter):
-                  raise RuntimeError(
-                      "Filter FFmpeg subtitles tidak tersedia."
-                  )
-
-              # Subtitle benar-benar dibakar ke dalam frame video.
-              gaya_subtitle = (
-                  "FontName=DejaVu Sans,"
-                  "FontSize=20,"
-                  "PrimaryColour=&H00FFFFFF,"
-                  "OutlineColour=&H00000000,"
-                  "BackColour=&H90000000,"
-                  "BorderStyle=3,"
-                  "Outline=1,"
-                  "Shadow=0,"
-                  "Alignment=2,"
-                  "MarginL=55,"
-                  "MarginR=55,"
-                  "MarginV=150"
-              )
-
-              filter_video = (
-                  "fps=30,"
-                  "subtitles=tmp/subtitle.srt:"
-                  "force_style='" + gaya_subtitle + "',"
-                  "format=yuv420p"
-              )
-
+              # Render video. Subtitle sudah ada di gambar.
               video = OUT / "video.mp4"
 
               jalankan([
@@ -727,7 +786,7 @@ jobs:
                   "-safe", "0",
                   "-i", str(TMP / "slides.txt"),
                   "-i", str(TMP / "narasi.wav"),
-                  "-vf", filter_video,
+                  "-vf", "fps=30,format=yuv420p",
                   "-r", str(FPS),
                   "-c:v", "libx264",
                   "-preset", "veryfast",
@@ -747,7 +806,7 @@ jobs:
               if not video.exists() or video.stat().st_size < 1000:
                   raise RuntimeError("File MP4 tidak berhasil dibuat.")
 
-              # Pemeriksaan teknis MP4.
+              # Baca informasi video.
               info = json.loads(jalankan([
                   "ffprobe",
                   "-v", "error",
@@ -801,44 +860,25 @@ jobs:
               except Exception:
                   fps = 0
 
-              # Decode penuh untuk mendeteksi kerusakan file.
-              decode = subprocess.run(
-                  [
-                      "ffmpeg",
-                      "-v", "error",
-                      "-i", str(video),
-                      "-f", "null",
-                      "-"
-                  ],
-                  capture_output=True,
-                  text=True
-              )
-
-              # Pemeriksaan subtitle pada bagian bawah frame.
-              # Slide dasar tidak memiliki teks putih di area ini.
-              pemeriksaan_subtitle = []
-
-              for awal, durasi in zip(
-                  [
-                      sum(durasi_segmen[:i])
-                      for i in range(len(durasi_segmen))
-                  ],
-                  durasi_segmen
-              ):
-                  titik = awal + durasi / 2
-                  jumlah_putih = hitung_teks_putih(video, titik)
-                  pemeriksaan_subtitle.append(jumlah_putih)
+              # Periksa subtitle pada setiap segmen.
+              # Teks digambar langsung dengan Pillow.
+              pemeriksaan_subtitle = [
+                  hitung_teks_putih(video, titik)
+                  for titik in waktu_titik_tengah
+              ]
 
               subtitle_terlihat = (
                   len(pemeriksaan_subtitle) == len(segmen)
                   and all(x > 8 for x in pemeriksaan_subtitle)
               )
 
-              srt_path = OUT / "subtitle.srt"
-              srt_isi = srt_path.read_text(encoding="utf-8")
+              srt_isi = (
+                  OUT / "subtitle.srt"
+              ).read_text(encoding="utf-8")
 
               subtitle_lengkap = (
-                  len(re.findall(r"(?m)^\d+$", srt_isi)) == len(segmen)
+                  len(re.findall(r"(?m)^\d+$", srt_isi))
+                  == len(segmen)
                   and "-->" in srt_isi
                   and len(srt_isi.strip()) > 20
               )
@@ -852,6 +892,19 @@ jobs:
                   posisi_moov >= 0
                   and posisi_mdat >= 0
                   and posisi_moov < posisi_mdat
+              )
+
+              # Periksa decode penuh.
+              decode = subprocess.run(
+                  [
+                      "ffmpeg",
+                      "-v", "error",
+                      "-i", str(video),
+                      "-f", "null",
+                      "-"
+                  ],
+                  capture_output=True,
+                  text=True
               )
 
               cek = {
@@ -890,7 +943,7 @@ jobs:
                       decode.returncode == 0
                       and not decode.stderr.strip()
                   ),
-                  "faststart_aktif": faststart,
+                  "faststart_aktif": faststart
               }
 
               report.update({
@@ -907,9 +960,11 @@ jobs:
                   "volume_rata_rata_db": volume,
                   "ukuran_file_kb": round(ukuran / 1024),
                   "jumlah_subtitle": len(segmen),
-                  "jumlah_kata": len(NASKAH.split()),
                   "subtitle_putih_terdeteksi_per_segmen": (
                       pemeriksaan_subtitle
+                  ),
+                  "metode_subtitle": (
+                      "Pillow - teks permanen pada gambar slide"
                   ),
                   "pemeriksaan": cek,
                   "lulus_verifikasi": all(cek.values())
@@ -917,20 +972,17 @@ jobs:
 
               if mesin_terpakai == "eSpeak NG":
                   report["peringatan"].append(
-                      "Video menggunakan suara cadangan eSpeak NG. "
-                      "Kualitas suara lebih robotik dibanding Edge TTS."
+                      "Video menggunakan suara cadangan eSpeak NG."
                   )
 
               if durasi_file < 30:
                   report["peringatan"].append(
-                      "Durasi di bawah target Shorts 30-60 detik. "
-                      "Naskah dapat diperpanjang."
+                      "Durasi di bawah target 30-60 detik."
                   )
 
               if durasi_file > 60:
                   report["peringatan"].append(
-                      "Durasi di atas target 30-60 detik. "
-                      "Naskah dapat dipersingkat."
+                      "Durasi di atas target 30-60 detik."
                   )
 
               tulis_laporan()
@@ -940,10 +992,10 @@ jobs:
 
               if not report["lulus_verifikasi"]:
                   gagal = [
-                      nama
-                      for nama, status in cek.items()
+                      nama for nama, status in cek.items()
                       if not status
                   ]
+
                   raise RuntimeError(
                       "Verifikasi gagal: " + ", ".join(gagal)
                   )
@@ -974,7 +1026,7 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      - name: "Unggah log produksi meskipun gagal"
+      - name: "Unggah log meskipun produksi gagal"
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -1031,5 +1083,4 @@ jobs:
             --repo "$GH_REPO" \
             --target "$COMMIT_SHA" \
             --title "ANDARIS TV - ${JUDUL}" \
-            --notes "Hasil uji produksi MP4 ANDARIS TV. Video belum dipublikasikan ke TikTok atau YouTube."
-
+            --notes "Hasil uji produksi MP4 ANDARIS TV. Belum dipublikasikan ke TikTok atau YouTube."
